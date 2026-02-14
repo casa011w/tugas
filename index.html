@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Musician Semantic Search</title>
+
+<style>
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: #f0f2f5;
+    margin: 0;
+    padding: 40px 20px;
+}
+.container {
+    max-width: 750px;
+    margin: 0 auto;
+    background: white;
+    padding: 40px;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+}
+h1 { color: #6a1b9a; }
+.search-box {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 30px;
+}
+input {
+    flex: 1;
+    padding: 12px;
+    border: 2px solid #ddd;
+    border-radius: 8px;
+}
+button {
+    padding: 12px 25px;
+    background-color: #6a1b9a;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+button:hover { background-color: #4a148c; }
+
+.result-card { display: none; }
+img {
+    max-width: 250px;
+    margin-bottom: 20px;
+    border-radius: 10px;
+}
+
+.data-row {
+    display: flex;
+    border-bottom: 1px solid #eee;
+    padding: 10px 0;
+}
+.label {
+    width: 150px;
+    font-weight: bold;
+}
+.loading { display: none; color: #6a1b9a; }
+.error { display: none; color: red; margin-top: 10px; }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+<h1>🎵 Musician Semantic Search</h1>
+<p>Mengambil Linked Data real-time dari DBpedia</p>
+
+<div class="search-box">
+<input type="text" id="searchInput" value="Queen">
+<button onclick="fetchData()">Cari</button>
+</div>
+
+<div id="loadingIndicator" class="loading">Mengambil data...</div>
+<div id="errorArea" class="error"></div>
+
+<div id="resultArea" class="result-card">
+<img id="resImage">
+
+<div class="data-row">
+<div class="label">Nama:</div>
+<div id="resName"></div>
+</div>
+
+<div class="data-row">
+<div class="label">Deskripsi:</div>
+<div id="resAbstract"></div>
+</div>
+
+<div class="data-row">
+<div class="label">Genre:</div>
+<div id="resGenre"></div>
+</div>
+
+<div class="data-row">
+<div class="label">Asal:</div>
+<div id="resHometown"></div>
+</div>
+
+<div class="data-row">
+<div class="label">Tahun Aktif:</div>
+<div id="resActive"></div>
+</div>
+
+<div class="data-row">
+<div class="label">Sumber:</div>
+<a id="resLink" target="_blank">Lihat di DBpedia</a>
+</div>
+
+</div>
+</div>
+
+<script>
+
+function formatDBpediaName(name){
+    return name.trim()
+        .split(' ')
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+        .join('_');
+}
+
+function fetchData(){
+
+const raw = document.getElementById('searchInput').value;
+if(!raw) return alert("Masukkan nama musisi/band");
+
+const resource = formatDBpediaName(raw);
+
+document.getElementById('loadingIndicator').style.display='block';
+document.getElementById('resultArea').style.display='none';
+document.getElementById('errorArea').style.display='none';
+
+const query = `
+PREFIX dbo: <http://dbpedia.org/ontology/>
+PREFIX dbr: <http://dbpedia.org/resource/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?label ?abstract 
+(GROUP_CONCAT(DISTINCT ?genreName;separator=", ") AS ?genres)
+?originName ?active ?thumbnail
+WHERE {
+
+BIND(dbr:${resource} AS ?artist)
+
+?artist a ?type .
+FILTER(?type IN (dbo:MusicalArtist, dbo:Band))
+
+?artist rdfs:label ?label .
+FILTER(lang(?label)="en")
+
+OPTIONAL {
+?artist dbo:abstract ?abstract .
+FILTER(lang(?abstract)="en")
+}
+
+OPTIONAL {
+?artist dbo:genre ?genre .
+?genre rdfs:label ?genreName .
+FILTER(lang(?genreName)="en")
+}
+
+OPTIONAL {
+?artist dbo:origin|dbo:hometown ?origin .
+?origin rdfs:label ?originName .
+FILTER(lang(?originName)="en")
+}
+
+OPTIONAL { ?artist dbo:activeYearsStartYear ?active }
+OPTIONAL { ?artist dbo:thumbnail ?thumbnail }
+
+}
+GROUP BY ?label ?abstract ?originName ?active ?thumbnail
+LIMIT 1
+`;
+
+const url = `https://dbpedia.org/sparql?query=${encodeURIComponent(query)}&format=json`;
+
+fetch(url)
+.then(r=>r.json())
+.then(data=>{
+
+const b = data.results.bindings;
+
+if(!b.length){
+showError("Data tidak ditemukan di DBpedia");
+return;
+}
+
+renderResult(b[0],resource);
+
+})
+.catch(()=>showError("Gagal koneksi ke DBpedia"))
+.finally(()=>{
+document.getElementById('loadingIndicator').style.display='none';
+});
+
+}
+
+function renderResult(d,resource){
+
+const img = document.getElementById('resImage');
+
+document.getElementById('resName').innerText = d.label?.value||"-";
+document.getElementById('resAbstract').innerText = d.abstract?.value||"-";
+document.getElementById('resGenre').innerText = d.genres?.value||"-";
+document.getElementById('resHometown').innerText = d.originName?.value||"-";
+document.getElementById('resActive').innerText = d.active?.value||"-";
+
+if(d.thumbnail){
+img.src=d.thumbnail.value;
+img.style.display="block";
+}else{
+img.style.display="none";
+}
+
+document.getElementById('resLink').href =
+`https://dbpedia.org/page/${resource}`;
+
+document.getElementById('resultArea').style.display='block';
+}
+
+function showError(msg){
+const e=document.getElementById('errorArea');
+e.innerText=msg;
+e.style.display='block';
+}
+
+window.onload=fetchData;
+
+</script>
+</body>
+</html>
+
